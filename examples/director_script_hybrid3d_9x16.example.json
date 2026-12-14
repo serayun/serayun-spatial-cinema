@@ -18,7 +18,7 @@
     "eyebrow": "SERAYUN ATELIER  ·  HYBRID 3D SPATIAL ENGINE",
     "title": "SERAYUN SPATIAL CINEMA v2",
     "lines": [
-      "1 Flat Photo  ·  Zero Morphing  ·  Zero Floating  ·  Zero Stretching",
+      "1 Flat Photo  ·  Grounded 3D Relief  ·  Inpainted Parallax",
       "Nano Banana Inpaint BG  +  Depth Anything V2 3D Relief Mesh (WebGL2)",
       "github.com/serayun/serayun-spatial-cinema",
       "Concept: Yun  |  Engine & Direction: Genie  |  SERAYUN LAB"
@@ -85,7 +85,7 @@
       "aperture": 1.2,
       "dissolve_out": 0.0,
       "hud_title": "Hybrid 3D Relief Pull-Back Cliff Reveal",
-      "hud_desc": "Sculpted 3D rock wall & grounded feet — zero stretching"
+      "hud_desc": "Sculpted 3D rock wall & grounded feet with suppressed edge stretching"
     },
     {
       "name": "Hitchcock Vertigo Abyss Zoom",

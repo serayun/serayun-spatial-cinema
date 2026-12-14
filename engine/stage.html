@@ -448,8 +448,14 @@
   }
 
   // =========================================================================
-  // 9 SIGNATURE CINEMA CAMERA RIGS (SeraYun Spatial Cinema v2)
+  // 10 SIGNATURE CINEMA CAMERA RIGS (SeraYun Spatial Cinema v2.1)
   // =========================================================================
+  const VALID_RIGS = [
+    'crane_reveal', 'telephoto_closeup', 'rail_slider', 'dolly_push_in',
+    'vertigo_dolly_zoom', 'dolly_pullback_reveal', 'grand_onetake',
+    'figure8_dream', 'handheld_35mm', 'orbit_arc'
+  ];
+
   function evaluateRig(shot, u, globalTime) {
     const s = smoothstep(u);
     const k = shot.intensity ?? 1.0;
@@ -585,14 +591,15 @@
         rollDeg = (0.45 * Math.sin(globalTime * 0.62) + 0.15 * Math.cos(globalTime * 1.4)) * k;
         break;
       }
-      case 'orbit_arc':
-      default: {
+      case 'orbit_arc': {
         const ang = (u - 0.5) * 0.32 * k;
         eye = [Math.sin(ang) * 1.2, 0.06 * Math.sin(u * Math.PI) * k, -0.18 * (1 - Math.cos(ang)) - 0.14 * s];
         target = [0, 0, -heroZ];
         rollDeg = -ang * 3.0;
         break;
       }
+      default:
+        throw new Error(`Unknown camera rig "${shot.rig}". Valid rigs: ${VALID_RIGS.join(', ')}`);
     }
 
     const rollRad = rollDeg * Math.PI / 180;
@@ -1136,6 +1143,8 @@
 
     window.__CINEMA_READY__ = true;
     window.__CINEMA_DURATION__ = totalDuration;
+    window.__CINEMA_VALID_RIGS__ = VALID_RIGS;
+    window.evaluateRig = evaluateRig;
     window.renderAtTime = renderAtTime;
 
     if (new URLSearchParams(location.search).get('live') === '1') {

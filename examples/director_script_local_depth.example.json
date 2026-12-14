@@ -1,0 +1,75 @@
+{
+  "title": "Local 3D Depth-Mesh Demo — Zero Cloud APIs",
+  "base_fov": 42,
+  "output": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 60,
+    "filename": "Local_DepthMesh_Showcase_60fps.mp4"
+  },
+  "hud": {
+    "enabled": true,
+    "brand": "SERAYUN LAB  ·  serayun-spatial-cinema v2.1",
+    "sub_badge": "LOCAL ONNX DEPTH-MESH + WEBGL2  ·  0 CLOUD API CREDITS"
+  },
+  "credits": {
+    "enabled": true,
+    "duration": 4.0,
+    "eyebrow": "SERAYUN ATELIER  ·  LOCAL 3D DEPTH ENGINE",
+    "title": "SERAYUN SPATIAL CINEMA v2.1",
+    "lines": [
+      "Single Flat Photo  →  66,000-Vertex WebGL2 3D Relief Mesh",
+      "Depth Anything V2 Small (Local ONNX)  ·  Physical Vogel-Disk Rack Focus",
+      "Concept: Yun  |  Engine & Direction: Genie  |  SERAYUN LAB"
+    ]
+  },
+  "atmosphere": {
+    "sun_x": 0.25,
+    "sun_y": 0.88,
+    "god_rays": 0.10,
+    "film_grain": 0.016,
+    "vignette": 0.20,
+    "letterbox": 0.0
+  },
+  "depth_mesh": {
+    "image": "source.jpg",
+    "depth": "depth_map.png",
+    "z_near": 1.60,
+    "z_far": 7.50,
+    "depth_gamma": 0.85,
+    "overscan": 1.20,
+    "dof_scale": 0.90,
+    "max_blur": 8.0
+  },
+  "shots": [
+    {
+      "name": "Axial Dolly Push-In",
+      "rig": "dolly_push_in",
+      "duration": 6.0,
+      "heroZ": 2.60,
+      "intensity": 0.75,
+      "fovStart": 40,
+      "fovEnd": 35,
+      "focusStart": 3.20,
+      "focusEnd": 2.40,
+      "aperture": 1.3,
+      "hud_title": "Local 3D Relief Dolly Push-In",
+      "hud_desc": "Ray-unprojected 220x300 depth mesh rendered locally with Depth Anything V2 ONNX"
+    },
+    {
+      "name": "Gentle Hitchcock Counter-Zoom",
+      "rig": "vertigo_dolly_zoom",
+      "duration": 6.0,
+      "heroZ": 2.60,
+      "zStart": 0.18,
+      "zEnd": -0.55,
+      "intensity": 0.75,
+      "fovStart": 34,
+      "focusStart": 2.60,
+      "focusEnd": 2.60,
+      "aperture": 1.3,
+      "hud_title": "Hitchcock Vertigo Counter-Zoom",
+      "hud_desc": "Moderate axial counter-zoom preserving subject scale without edge disocclusion"
+    }
+  ]
+}
