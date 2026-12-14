@@ -1,0 +1,151 @@
+{
+  "title": "SeraYun Spatial Cinema — Official Global Tech Showcase",
+  "base_fov": 42,
+  "output": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 60,
+    "filename": "SeraYun_Spatial_Cinema_Official_Showcase_60fps.mp4"
+  },
+  "hud": {
+    "enabled": true,
+    "brand": "SERAYUN LAB  ·  serayun-spatial-cinema",
+    "sub_badge": "1 PHOTO → 60FPS GPU WEBGL2  ·  0 AI VIDEO CREDITS"
+  },
+  "credits": {
+    "enabled": true,
+    "duration": 5.0,
+    "eyebrow": "SERAYUN ATELIER  ·  OPEN-SOURCE GPU WEBGL2 SKILL",
+    "title": "SERAYUN SPATIAL CINEMA",
+    "lines": [
+      "One Flat Photo  →  60fps Multi-Angle 3D Spatial Cinema (0 AI Video Credits)",
+      "RGBA Depth Planes: Nano Banana  ·  3D Wind Mesh & Rack Focus: WebGL2  ·  Score: Google Flow Music",
+      "Concept: Yun   |   Engine & Direction: Genie (Gemini 4 Neon)   |   SERAYUN LAB"
+    ]
+  },
+  "atmosphere": {
+    "sun_x": 0.22,
+    "sun_y": 0.92,
+    "god_rays": 0.14,
+    "film_grain": 0.018,
+    "vignette": 0.22,
+    "letterbox": 0.0
+  },
+  "planes": [
+    {
+      "file": "plane_bg.png",
+      "z": 6.80,
+      "overscan": 1.42,
+      "opaque": true,
+      "wind_amp": 0.0,
+      "dof_scale": 0.75,
+      "max_blur": 9.5
+    },
+    {
+      "file": "plane_hero.png",
+      "z": 2.40,
+      "overscan": 1.15,
+      "opaque": false,
+      "wind_mode": "skirt",
+      "wind_amp": 0.0085,
+      "wind_freq": 1.55,
+      "rim_warmth": 0.32,
+      "dof_scale": 0.85,
+      "max_blur": 6.0
+    },
+    {
+      "file": "plane_petals.png",
+      "z": 1.78,
+      "overscan": 1.24,
+      "opaque": false,
+      "wind_mode": "free",
+      "wind_amp": 0.016,
+      "wind_freq": 1.20,
+      "float_amp": 0.010,
+      "dof_scale": 0.80,
+      "max_blur": 5.5
+    },
+    {
+      "file": "plane_fg.png",
+      "z": 1.25,
+      "overscan": 1.38,
+      "opaque": false,
+      "wind_mode": "rooted",
+      "wind_amp": 0.016,
+      "wind_freq": 1.90,
+      "dof_scale": 1.25,
+      "max_blur": 11.0
+    }
+  ],
+  "shots": [
+    {
+      "name": "Wide Crane Reveal & Rack Focus",
+      "rig": "crane_reveal",
+      "duration": 9.0,
+      "heroZ": 2.40,
+      "intensity": 1.0,
+      "fovStart": 44,
+      "fovEnd": 39,
+      "focusStart": 1.30,
+      "focusEnd": 2.40,
+      "aperture": 1.9,
+      "dissolve_out": 0.0,
+      "hud_title": "Wide Crane Reveal & Physical Rack Focus",
+      "hud_desc": "Pulling thin-lens focus from foreground daisies (1.3m) to subject (2.4m) with live vertex wind mesh"
+    },
+    {
+      "name": "60mm Telephoto Close-Up",
+      "rig": "telephoto_closeup",
+      "direction": 1,
+      "duration": 9.0,
+      "heroZ": 2.40,
+      "targetX": 0.02,
+      "targetY": 0.38,
+      "intensity": 0.90,
+      "fovStart": 25.5,
+      "fovEnd": 23.5,
+      "focusStart": 2.40,
+      "focusEnd": 2.40,
+      "aperture": 2.1,
+      "dissolve_out": 0.0,
+      "hud_title": "Telephoto Close-Up & Vogel-Disk Shallow Bokeh",
+      "hud_desc": "Reframing a single flat image into an intimate portrait with real-time GPU optical depth of field"
+    },
+    {
+      "name": "Sweeping Parallax Rail Slider",
+      "rig": "rail_slider",
+      "direction": 1,
+      "duration": 8.0,
+      "heroZ": 2.40,
+      "targetX": 0.0,
+      "targetY": 0.06,
+      "intensity": 1.0,
+      "fovStart": 38,
+      "fovEnd": 36,
+      "focusStart": 2.40,
+      "focusEnd": 2.40,
+      "aperture": 1.4,
+      "dissolve_out": 0.0,
+      "hud_title": "Cinema Rail Slider & Multi-Plane Parallax",
+      "hud_desc": "Four independent 3D depth planes (1.25m – 6.80m) gliding at true perspective parallax with billowing silk"
+    },
+    {
+      "name": "Hitchcock Vertigo Dolly-Zoom",
+      "rig": "vertigo_dolly_zoom",
+      "duration": 9.0,
+      "heroZ": 2.40,
+      "targetX": 0.0,
+      "targetY": 0.08,
+      "zStart": 0.28,
+      "zEnd": -0.78,
+      "intensity": 1.0,
+      "fovStart": 33,
+      "focusStart": 2.40,
+      "focusEnd": 2.40,
+      "aperture": 1.5,
+      "dissolve_out": 0.0,
+      "hud_title": "Hitchcock Vertigo Dolly-Zoom Finale",
+      "hud_desc": "Counter-coupling camera forward push with FOV expansion — subject stays locked while mountains surge"
+    }
+  ]
+}

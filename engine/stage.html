@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>SeraYun Spatial Cinema — GPU WebGL2 Stage</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+  #stage, #hud {
+    position: fixed; inset: 0;
+    display: block; width: 100vw; height: 100vh;
+  }
+  #hud { pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<canvas id="hud"></canvas>
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('stage');
+  const hudCanvas = document.getElementById('hud');
+  const hctx = hudCanvas.getContext('2d');
+
+  const gl = canvas.getContext('webgl2', {
+    antialias: true,
+    alpha: false,
+    depth: false,
+    premultipliedAlpha: false,
+    preserveDrawingBuffer: true
+  });
+  if (!gl) throw new Error('WebGL2 not available');
+
+  // =========================================================================
+  // SHADER 1: SUBDIVIDED 3D DEPTH-PLANE + WIND-WAVE + VOGEL-DISK RACK FOCUS
+  // =========================================================================
+  const planeVS = `#version 300 es
+  precision highp float;
+
+  in vec2 aPos;   // [-0.5 .. 0.5]
+  in vec2 aUv;    // [0 .. 1] (0 = top, 1 = bottom)
+
+  uniform mat4 uProj;
+  uniform mat4 uView;
+  uniform float uPlaneZ;        // Positive distance along -Z
+  uniform vec2 uPlaneSize;      // World width, height at uPlaneZ
+  uniform float uTime;
+  uniform float uWindAmp;       // Organic breeze amplitude
+  uniform float uWindFreq;      // Spatial-temporal wave frequency
+  uniform float uWindMode;      // 0 = free-float (petals), 1 = bottom-rooted (grass), 2 = head-locked lower-skirt billow (hero)
+  uniform float uFloatAmp;      // Gentle vertical levitation for petals/pollen
+
+  out vec2 vUv;
+
+  void main() {
+    vUv = aUv;
+
+    float hFactor = 1.0;
+    if (uWindMode > 1.5) {
+      // Mode 2: Keep upper body & face (uv.y < 0.52) 100% locked; gently billow lower silk skirt!
+      hFactor = smoothstep(0.50, 0.92, aUv.y);
+    } else if (uWindMode > 0.5) {
+      // Mode 1: Rooted at bottom (uv.y = 1.0), sway upper flower stems & leaves!
+      hFactor = pow(clamp(1.0 - aUv.y, 0.0, 1.0), 1.35);
+    }
+
+    float w1 = sin(uTime * uWindFreq + aPos.x * 5.2 + aPos.y * 2.4);
+    float w2 = cos(uTime * (uWindFreq * 0.63) - aPos.x * 3.4 + aPos.y * 4.1);
+    float dx = (w1 * 0.65 + w2 * 0.35) * uWindAmp * hFactor;
+    float dy = (sin(uTime * (uWindFreq * 0.8) + aPos.x * 4.2) * 0.45) * uWindAmp * hFactor
+             + sin(uTime * 0.9 + aPos.x * 3.0) * uFloatAmp;
+
+    vec3 worldPos = vec3(
+      aPos.x * uPlaneSize.x + dx * uPlaneSize.x,
+      aPos.y * uPlaneSize.y + dy * uPlaneSize.y,
+      -uPlaneZ
+    );
+
+    gl_Position = uProj * uView * vec4(worldPos, 1.0);
+  }`;
+
+  const planeFS = `#version 300 es
+  precision highp float;
+
+  in vec2 vUv;
+  out vec4 fragColor;
+
+  uniform sampler2D uTex;
+  uniform vec2 uTexelSize;
+  uniform float uBlurRadius;     // Physical thin-lens circle-of-confusion in texels
+  uniform float uIsOpaque;       // 1.0 for background plate, 0.0 for RGBA planes
+  uniform float uRimWarmth;      // Subtle golden-hour atmospheric scatter
+
+  void main() {
+    if (uBlurRadius < 0.35) {
+      vec4 c = texture(uTex, vUv);
+      float a = mix(c.a, 1.0, uIsOpaque);
+      fragColor = vec4(c.rgb * (1.0 + uRimWarmth * 0.07), a);
+      return;
+    }
+
+    const int SAMPLES = 12;
+    const float GOLDEN_ANGLE = 2.39996323;
+    vec3 premulSum = vec3(0.0);
+    float alphaSum = 0.0;
+    float weightSum = 0.0;
+
+    vec4 c0 = texture(uTex, vUv);
+    float a0 = mix(c0.a, 1.0, uIsOpaque);
+    premulSum += c0.rgb * a0;
+    alphaSum += a0;
+    weightSum += 1.0;
+
+    for (int i = 1; i <= SAMPLES; i++) {
+      float fi = float(i);
+      float r = sqrt(fi / float(SAMPLES)) * uBlurRadius;
+      float theta = fi * GOLDEN_ANGLE;
+      vec2 offset = vec2(cos(theta), sin(theta)) * r * uTexelSize;
+      vec4 s = texture(uTex, clamp(vUv + offset, vec2(0.001), vec2(0.999)));
+      float sa = mix(s.a, 1.0, uIsOpaque);
+      premulSum += s.rgb * sa;
+      alphaSum += sa;
+      weightSum += 1.0;
+    }
+
+    float outA = alphaSum / weightSum;
+    vec3 outRgb = (alphaSum > 0.0005) ? (premulSum / alphaSum) : c0.rgb;
+    fragColor = vec4(outRgb * (1.0 + uRimWarmth * 0.07), outA);
+  }`;
+
+  // =========================================================================
+  // SHADER 2: ATMOSPHERIC SUN-BLOOM + 3D POLLEN + ACES FILMIC + 35MM GRAIN
+  // =========================================================================
+  const postVS = `#version 300 es
+  precision highp float;
+  const vec2 P[3] = vec2[3](vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
+  out vec2 vUv;
+  void main() {
+    vec2 p = P[gl_VertexID];
+    vUv = p * 0.5 + 0.5;
+    gl_Position = vec4(p, 0.0, 1.0);
+  }`;
+
+  const postFS = `#version 300 es
+  precision highp float;
+  in vec2 vUv;
+  out vec4 fragColor;
+
+  uniform sampler2D uSceneA;
+  uniform sampler2D uSceneB;
+  uniform float uBlendB;
+  uniform float uTime;
+  uniform vec2 uRes;
+  uniform vec2 uSunUv;
+  uniform float uGodRayAmt;
+  uniform float uGrainAmt;
+  uniform float uVignetteAmt;
+  uniform float uLetterbox;
+
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  vec3 acesFilm(vec3 x) {
+    const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+  }
+
+  void main() {
+    if (uLetterbox > 0.001 && (vUv.y < uLetterbox || vUv.y > 1.0 - uLetterbox)) {
+      fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+      return;
+    }
+
+    vec3 colA = texture(uSceneA, vUv).rgb;
+    vec3 col = colA;
+    if (uBlendB > 0.001) {
+      vec3 colB = texture(uSceneB, vUv).rgb;
+      col = mix(colA, colB, uBlendB);
+    }
+
+    // Soft cinematic atmospheric sun-bloom & diagonal light wash
+    if (uGodRayAmt > 0.001) {
+      vec2 toSun = (vUv - uSunUv) * vec2(uRes.x / uRes.y, 1.0);
+      float dist = length(toSun);
+      float softBloom = exp(-dist * 1.35);
+      float diagShaft = 0.65 + 0.35 * sin((vUv.x * 4.5 + vUv.y * 2.2) + uTime * 0.25);
+      vec3 sunCol = vec3(1.0, 0.85, 0.58) * softBloom * diagShaft * uGodRayAmt;
+      col += sunCol * (1.0 - col * 0.55);
+    }
+
+    // Dreamy floating golden pollen motes
+    float aspect = uRes.x / uRes.y;
+    for (int i = 0; i < 24; i++) {
+      float fi = float(i);
+      float seed = fi * 13.37 + 4.1;
+      float speed = 0.012 + fract(sin(seed) * 43758.5) * 0.018;
+      float px = fract(fract(sin(seed * 1.7) * 19381.3) + uTime * speed * (mod(fi, 2.0) == 0.0 ? 1.0 : -0.6));
+      float py = fract(fract(cos(seed * 2.3) * 28471.1) + uTime * speed * 0.45 + 0.03 * sin(uTime * 0.9 + fi));
+      vec2 d = (vUv - vec2(px, py)) * vec2(aspect, 1.0);
+      float r = 0.0022 + fract(sin(seed * 3.1) * 9182.1) * 0.0042;
+      float tw = 0.45 + 0.55 * sin(uTime * (1.4 + mod(fi, 3.0) * 0.5) + fi * 2.1);
+      float glow = smoothstep(r * 2.6, 0.0, length(d)) * tw * 0.40;
+      col += vec3(1.0, 0.88, 0.62) * glow;
+    }
+
+    vec3 graded = mix(col, acesFilm(col * 1.12), 0.22);
+
+    vec2 centered = vUv - 0.5;
+    float vig = 1.0 - dot(centered, centered) * uVignetteAmt * 2.2;
+    graded *= clamp(vig, 0.55, 1.0);
+
+    float n = (hash12(gl_FragCoord.xy + fract(uTime * 17.3) * 100.0) - 0.5) * uGrainAmt;
+    graded = clamp(graded + n, 0.0, 1.0);
+
+    fragColor = vec4(graded, 1.0);
+  }`;
+
+  function compileShader(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  }
+
+  function makeProgram(vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    return p;
+  }
+
+  const progPlane = makeProgram(planeVS, planeFS);
+  const progPost = makeProgram(postVS, postFS);
+
+  // =========================================================================
+  // SUBDIVIDED 36×24 MESH GEOMETRY
+  // =========================================================================
+  const GRID_X = 36, GRID_Y = 24;
+  const verts = [], indices = [];
+  for (let y = 0; y <= GRID_Y; y++) {
+    const v = y / GRID_Y;
+    for (let x = 0; x <= GRID_X; x++) {
+      const u = x / GRID_X;
+      verts.push(u - 0.5, 0.5 - v, u, v);
+    }
+  }
+  for (let y = 0; y < GRID_Y; y++) {
+    for (let x = 0; x < GRID_X; x++) {
+      const i0 = y * (GRID_X + 1) + x;
+      const i1 = i0 + 1, i2 = i0 + (GRID_X + 1), i3 = i2 + 1;
+      indices.push(i0, i2, i1, i1, i2, i3);
+    }
+  }
+
+  const vaoPlane = gl.createVertexArray();
+  gl.bindVertexArray(vaoPlane);
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+  const locPos = gl.getAttribLocation(progPlane, 'aPos');
+  const locUv = gl.getAttribLocation(progPlane, 'aUv');
+  gl.enableVertexAttribArray(locPos);
+  gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 16, 0);
+  gl.enableVertexAttribArray(locUv);
+  gl.vertexAttribPointer(locUv, 2, gl.FLOAT, false, 16, 8);
+  const ebo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  const vaoPost = gl.createVertexArray();
+
+  // =========================================================================
+  // MATH UTILITIES
+  // =========================================================================
+  function mat4Perspective(fovDeg, aspect, near, far) {
+    const f = 1.0 / Math.tan((fovDeg * Math.PI / 180) * 0.5);
+    const nf = 1.0 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, (2 * far * near) * nf, 0
+    ]);
+  }
+
+  function mat4LookAt(eye, target, up) {
+    let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+    let len = Math.hypot(zx, zy, zz) || 1;
+    zx /= len; zy /= len; zz /= len;
+    let xx = up[1] * zz - up[2] * zy;
+    let xy = up[2] * zx - up[0] * zz;
+    let xz = up[0] * zy - up[1] * zx;
+    len = Math.hypot(xx, xy, xz) || 1;
+    xx /= len; xy /= len; xz /= len;
+    const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+    return new Float32Array([
+      xx, yx, zx, 0,
+      xy, yy, zy, 0,
+      xz, yz, zz, 0,
+      -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+      -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+      -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+      1
+    ]);
+  }
+
+  function smoothstep(x) {
+    const t = Math.max(0, Math.min(1, x));
+    return t * t * (3 - 2 * t);
+  }
+
+  function fovTo35mm(fovDeg) {
+    // 35mm full-frame vertical sensor height = 24mm
+    return Math.round(12 / Math.tan((fovDeg * Math.PI / 180) * 0.5));
+  }
+
+  // =========================================================================
+  // 9 SIGNATURE CINEMA CAMERA RIGS (SeraYun Spatial Cinema v2)
+  // =========================================================================
+  function evaluateRig(shot, u, globalTime) {
+    const s = smoothstep(u);
+    const k = shot.intensity ?? 1.0;
+    const heroZ = shot.heroZ ?? 2.4;
+    let eye = [0, 0, 0];
+    let target = [shot.targetX ?? 0, shot.targetY ?? 0, -heroZ];
+    let rollDeg = 0;
+    let fov = shot.fovStart ?? 42;
+    const fovEnd = shot.fovEnd ?? fov;
+    fov = fov + (fovEnd - fov) * s;
+
+    switch (shot.rig) {
+      case 'crane_reveal': {
+        eye = [
+          (-0.18 + 0.28 * s) * k,
+          (-0.22 + 0.30 * s) * k,
+          (0.16 - 0.34 * s) * k
+        ];
+        target = [(shot.targetX ?? 0) + 0.03 * s * k, (shot.targetY ?? 0) - 0.04 * (1 - s) * k, -heroZ];
+        rollDeg = (0.7 - 1.1 * s) * k;
+        break;
+      }
+      case 'telephoto_closeup': {
+        // Intimate shallow-DoF portrait framing (e.g., 65mm–80mm) gliding gently across face/eyes
+        const dir = shot.direction ?? 1;
+        const tx = shot.targetX ?? 0.0;
+        const ty = shot.targetY ?? 0.26;
+        eye = [
+          tx + (-0.16 + 0.32 * s) * dir * k,
+          ty + (-0.03 + 0.05 * s) * k,
+          (-0.12 - 0.22 * s) * k
+        ];
+        target = [tx + (-0.02 + 0.04 * s) * dir, ty, -heroZ];
+        rollDeg = (0.35 - 0.7 * s) * dir * k;
+        break;
+      }
+      case 'rail_slider': {
+        const dir = shot.direction ?? 1;
+        eye = [
+          (-0.34 + 0.68 * s) * dir * k,
+          (0.03 * Math.sin(u * Math.PI)) * k,
+          (-0.10 - 0.14 * Math.sin(u * Math.PI)) * k
+        ];
+        target = [(-0.04 + 0.08 * s) * dir * k, shot.targetY ?? 0.0, -heroZ];
+        rollDeg = 0.45 * Math.sin(u * Math.PI) * dir * k;
+        break;
+      }
+      case 'dolly_push_in': {
+        eye = [
+          (0.08 * Math.sin(u * Math.PI)) * k,
+          (0.04 * (1 - s)) * k,
+          (0.18 - 0.65 * s) * k
+        ];
+        target = [shot.targetX ?? 0, (shot.targetY ?? 0.06) * s, -heroZ];
+        rollDeg = 0.3 * Math.sin(u * Math.PI) * k;
+        break;
+      }
+      case 'vertigo_dolly_zoom': {
+        // Dramatic Hitchcock counter-zoom! Camera pushes boldly from +0.28 toward -0.78 while
+        // FOV widens dynamically so hero stays framed while distant mountains surge dramatically!
+        const zStart = shot.zStart ?? 0.24;
+        const zEnd = shot.zEnd ?? -0.78;
+        const zMove = zStart + (zEnd - zStart) * s * k;
+        const baseFov = shot.fovStart ?? 34;
+        const d0 = heroZ + zStart;
+        const d1 = Math.max(0.75, heroZ + zMove);
+        const tanHalf = (d0 / d1) * Math.tan((baseFov * Math.PI / 180) * 0.5);
+        fov = 2 * Math.atan(tanHalf) * (180 / Math.PI);
+        eye = [
+          (0.10 * Math.sin(u * Math.PI)) * k,
+          (-0.03 + 0.07 * s) * k,
+          zMove
+        ];
+        target = [shot.targetX ?? 0, shot.targetY ?? 0.05, -heroZ];
+        rollDeg = (-0.55 * s) * k;
+        break;
+      }
+      case 'grand_onetake': {
+        // Unbroken 30s cinema choreography:
+        // 0..30%: Low wildflower crane rise -> 30..65%: Sweeping left-to-right parallax arc ->
+        // 65..100%: Intimate golden push-in & subtle Hitchcock horizon breathe!
+        const p1 = smoothstep(u / 0.32);
+        const p2 = smoothstep((u - 0.28) / 0.42);
+        const p3 = smoothstep((u - 0.62) / 0.38);
+
+        const ex = (-0.28 + 0.56 * p2 - 0.26 * p3) * k;
+        const ey = (-0.24 + 0.26 * p1 + 0.14 * p3) * k;
+        const ez = (0.20 - 0.24 * p1 - 0.18 * p2 - 0.46 * p3) * k;
+        eye = [ex, ey, ez];
+        target = [
+          (-0.04 + 0.06 * p2 - 0.02 * p3) * k,
+          (-0.06 + 0.08 * p1 + 0.18 * p3) * k,
+          -heroZ
+        ];
+        fov = 44 - 5 * p1 - 2 * p2 - 8 * p3;
+        rollDeg = (0.65 * (1 - p1) - 0.55 * Math.sin(p2 * Math.PI) + 0.35 * p3) * k;
+        break;
+      }
+      case 'figure8_dream': {
+        const ang = u * Math.PI * 2;
+        eye = [0.24 * Math.sin(ang) * k, 0.10 * Math.sin(ang * 2) * k, -0.18 * (0.5 - 0.5 * Math.cos(ang)) * k];
+        target = [0, 0, -heroZ];
+        rollDeg = 0.6 * Math.sin(ang) * k;
+        break;
+      }
+      case 'handheld_35mm': {
+        eye = [
+          (0.11 * Math.sin(globalTime * 0.55) + 0.04 * Math.cos(globalTime * 1.35)) * k,
+          (0.06 * Math.cos(globalTime * 0.48) + 0.02 * Math.sin(globalTime * 1.15)) * k,
+          (-0.14 - 0.18 * s) * k
+        ];
+        target = [0.02 * Math.sin(globalTime * 0.7), 0.015 * Math.cos(globalTime * 0.6), -heroZ];
+        rollDeg = (0.45 * Math.sin(globalTime * 0.62) + 0.15 * Math.cos(globalTime * 1.4)) * k;
+        break;
+      }
+      case 'orbit_arc':
+      default: {
+        const ang = (u - 0.5) * 0.32 * k;
+        eye = [Math.sin(ang) * 1.2, 0.06 * Math.sin(u * Math.PI) * k, -0.18 * (1 - Math.cos(ang)) - 0.14 * s];
+        target = [0, 0, -heroZ];
+        rollDeg = -ang * 3.0;
+        break;
+      }
+    }
+
+    const rollRad = rollDeg * Math.PI / 180;
+    const up = [Math.sin(rollRad), Math.cos(rollRad), 0];
+    const focusZ = (shot.focusStart ?? heroZ) + ((shot.focusEnd ?? heroZ) - (shot.focusStart ?? heroZ)) * s;
+    const aperture = shot.aperture ?? 1.25;
+
+    return { eye, target, up, fov, focusZ, aperture };
+  }
+
+  // =========================================================================
+  // SLEEK SHOWCASE TECHNICAL HUD (Optional Promotional Overlay)
+  // =========================================================================
+  function drawShowcaseHUD(w, h, t, activeIdx, cur, uA, cam) {
+    if (hudCanvas.width !== w || hudCanvas.height !== h) {
+      hudCanvas.width = w;
+      hudCanvas.height = h;
+    }
+    hctx.clearRect(0, 0, w, h);
+    const scale = w / 1920;
+
+    // Handle optional native Ending Credits Card at the end of the timeline
+    const cred = scriptCfg.credits;
+    const credDur = cred && cred.enabled ? (cred.duration ?? 5.0) : 0;
+    const contentEnd = totalDuration - credDur;
+
+    if (credDur > 0 && t >= contentEnd) {
+      const ct = t - contentEnd;
+      const fadeInBg = smoothstep(ct / 1.1);
+      const fadeInTxt = smoothstep((ct - 0.55) / 0.9);
+      const fadeOutAll = smoothstep((credDur - ct) / 0.85);
+      hctx.fillStyle = `rgba(6, 7, 10, ${fadeInBg * 0.92})`;
+      hctx.fillRect(0, 0, w, h);
+
+      hctx.save();
+      hctx.globalAlpha = fadeInTxt * fadeOutAll;
+      hctx.textAlign = 'center';
+      hctx.textBaseline = 'middle';
+      const cx = w * 0.5, cy = h * 0.47;
+
+      hctx.font = `600 ${Math.round(16 * scale)}px "Consolas", monospace`;
+      hctx.fillStyle = '#f6d896';
+      hctx.fillText(cred.eyebrow || 'SERAYUN ATELIER  ·  OPEN-SOURCE GPU ENGINE', cx, cy - 92 * scale);
+
+      hctx.font = `500 ${Math.round(52 * scale)}px "Georgia", "Times New Roman", serif`;
+      hctx.fillStyle = '#ffffff';
+      hctx.fillText(cred.title || 'SERAYUN SPATIAL CINEMA', cx, cy - 28 * scale);
+
+      hctx.fillStyle = 'rgba(246, 216, 150, 0.55)';
+      hctx.fillRect(cx - 110 * scale, cy + 16 * scale, 220 * scale, 1.5 * scale);
+
+      const lines = cred.lines || [
+        'One Flat Photo  →  60fps Multi-Angle 3D Cinema',
+        'WebGL2 Subdivided Wind Mesh  ·  Physical Thin-Lens Rack Focus  ·  0 AI Video Credits',
+        'Concept: Yun   |   Engine & Direction: Genie (Gemini 4 Neon)   |   SERAYUN LAB'
+      ];
+      lines.forEach((line, idx) => {
+        const isLast = idx === lines.length - 1;
+        hctx.font = isLast
+          ? `600 ${Math.round(16 * scale)}px "Consolas", monospace`
+          : `400 ${Math.round(21 * scale)}px "Segoe UI", sans-serif`;
+        hctx.fillStyle = isLast ? 'rgba(246, 216, 150, 0.88)' : 'rgba(235, 232, 225, 0.86)';
+        hctx.fillText(line, cx, cy + (58 + idx * 38) * scale);
+      });
+      hctx.restore();
+      return;
+    }
+
+    const hud = scriptCfg.hud;
+    if (!hud || !hud.enabled) return;
+
+    // Determine active caption (supports either per-shot labels or cue[] phases inside a One-Take!)
+    let badge = `SHOT 0${activeIdx + 1}`;
+    let title = cur.shot.hud_title || cur.shot.name || cur.shot.rig.toUpperCase();
+    let desc = cur.shot.hud_desc || '';
+    let localFade = 1.0;
+
+    if (Array.isArray(cur.shot.hud_cues) && cur.shot.hud_cues.length) {
+      let cueIdx = 0;
+      for (let i = 0; i < cur.shot.hud_cues.length; i++) {
+        if (t >= cur.shot.hud_cues[i].at) cueIdx = i;
+      }
+      const c = cur.shot.hud_cues[cueIdx];
+      const nextAt = cur.shot.hud_cues[cueIdx + 1]?.at ?? totalDuration;
+      badge = c.badge || `PHASE 0${cueIdx + 1}`;
+      title = c.title;
+      desc = c.desc || '';
+      const since = t - c.at;
+      const remain = nextAt - t;
+      localFade = Math.min(1, since / 0.45) * Math.min(1, Math.max(0.25, remain / 0.45));
+    } else {
+      const since = t - cur.start;
+      const remain = cur.end - t;
+      localFade = Math.min(1, since / 0.40) * Math.min(1, Math.max(0.25, remain / 0.35));
+    }
+
+    hctx.save();
+
+    // Top-left minimal brand pill
+    const pillX = 48 * scale, pillY = 38 * scale;
+    hctx.font = `600 ${Math.round(17 * scale)}px "Consolas", "Segoe UI", monospace`;
+    const brandText = hud.brand || 'SERAYUN LAB  ·  serayun-spatial-cinema';
+    const bw = hctx.measureText(brandText).width + 34 * scale;
+    const bh = 36 * scale;
+    roundRect(hctx, pillX, pillY, bw, bh, 18 * scale);
+    hctx.fillStyle = 'rgba(10, 12, 16, 0.56)';
+    hctx.fill();
+    hctx.strokeStyle = 'rgba(245, 214, 148, 0.42)';
+    hctx.lineWidth = 1.2 * scale;
+    hctx.stroke();
+
+    hctx.fillStyle = '#f6d896';
+    hctx.textBaseline = 'middle';
+    hctx.fillText(brandText, pillX + 17 * scale, pillY + bh * 0.52);
+
+    // Top-right technical pill (0 AI Video Credits · GPU WebGL2)
+    const techText = hud.sub_badge || 'GPU WEBGL2  ·  60 FPS  ·  0 AI VIDEO CREDITS';
+    const tw = hctx.measureText(techText).width + 32 * scale;
+    const tx = w - 48 * scale - tw;
+    roundRect(hctx, tx, pillY, tw, bh, 18 * scale);
+    hctx.fillStyle = 'rgba(10, 12, 16, 0.56)';
+    hctx.fill();
+    hctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    hctx.stroke();
+    hctx.fillStyle = 'rgba(244, 240, 232, 0.88)';
+    hctx.fillText(techText, tx + 16 * scale, pillY + bh * 0.52);
+
+    // Bottom cinematic gradient scrim for crisp readability
+    const scrimH = 190 * scale;
+    const scrim = hctx.createLinearGradient(0, h - scrimH, 0, h);
+    scrim.addColorStop(0, 'rgba(6, 7, 10, 0.0)');
+    scrim.addColorStop(0.55, 'rgba(6, 7, 10, 0.52)');
+    scrim.addColorStop(1, 'rgba(6, 7, 10, 0.80)');
+    hctx.fillStyle = scrim;
+    hctx.fillRect(0, h - scrimH, w, scrimH);
+
+    // Lower-third glass panel
+    hctx.globalAlpha = Math.max(0, Math.min(1, localFade));
+    const bx = 48 * scale;
+    const by = h - 122 * scale;
+    const panelW = w - 96 * scale;
+    const panelH = 82 * scale;
+
+    roundRect(hctx, bx, by, panelW, panelH, 12 * scale);
+    hctx.fillStyle = 'rgba(12, 14, 19, 0.62)';
+    hctx.fill();
+    hctx.strokeStyle = 'rgba(246, 216, 150, 0.34)';
+    hctx.lineWidth = 1.2 * scale;
+    hctx.stroke();
+
+    // Accent gold vertical bar
+    hctx.fillStyle = '#f6d896';
+    hctx.fillRect(bx + 14 * scale, by + 15 * scale, 4 * scale, panelH - 30 * scale);
+
+    // Shot badge + Title
+    hctx.font = `700 ${Math.round(16 * scale)}px "Consolas", monospace`;
+    hctx.fillStyle = '#f6d896';
+    hctx.textBaseline = 'top';
+    hctx.fillText(badge, bx + 32 * scale, by + 14 * scale);
+
+    const badgeW = hctx.measureText(badge).width;
+    hctx.font = `600 ${Math.round(23 * scale)}px "Malgun Gothic", "Segoe UI", sans-serif`;
+    hctx.fillStyle = '#ffffff';
+    hctx.fillText(title, bx + 48 * scale + badgeW, by + 10 * scale);
+
+    // Korean / English description line
+    hctx.font = `400 ${Math.round(17 * scale)}px "Malgun Gothic", "Segoe UI", sans-serif`;
+    hctx.fillStyle = 'rgba(238, 232, 222, 0.88)';
+    hctx.fillText(desc, bx + 32 * scale, by + 46 * scale);
+
+    // Right-aligned live lens telemetry (mm + Focus Z + Timecode)
+    const focalMm = fovTo35mm(cam.fov);
+    const tc = `${String(Math.floor(t)).padStart(2, '0')}.${String(Math.floor((t % 1) * 10)).padStart(1, '0')}s`;
+    const tel1 = `LENS ${focalMm}mm  ·  FOCUS Z ${cam.focusZ.toFixed(2)}m`;
+    const tel2 = `RIG: ${cur.shot.rig.toUpperCase()}  ·  TC 00:${tc}`;
+    hctx.textAlign = 'right';
+    hctx.font = `600 ${Math.round(17 * scale)}px "Consolas", monospace`;
+    hctx.fillStyle = '#f6d896';
+    hctx.fillText(tel1, bx + panelW - 24 * scale, by + 16 * scale);
+    hctx.font = `400 ${Math.round(15 * scale)}px "Consolas", monospace`;
+    hctx.fillStyle = 'rgba(220, 226, 234, 0.78)';
+    hctx.fillText(tel2, bx + panelW - 24 * scale, by + 47 * scale);
+
+    hctx.restore();
+  }
+
+  function roundRect(g, x, y, w, h, r) {
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  }
+
+  // =========================================================================
+  // FRAMEBUFFER TARGETS & SCENE LOADER
+  // =========================================================================
+  let fboA = null, texA = null, fboB = null, texB = null;
+  let fbW = 0, fbH = 0;
+
+  function ensureFBOs(w, h) {
+    if (fbW === w && fbH === h && fboA) return;
+    fbW = w; fbH = h;
+    [fboA, fboB].forEach(f => f && gl.deleteFramebuffer(f));
+    [texA, texB].forEach(t => t && gl.deleteTexture(t));
+    function makeTarget() {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      return [fbo, tex];
+    }
+    [fboA, texA] = makeTarget();
+    [fboB, texB] = makeTarget();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  let scriptCfg = null, loadedPlanes = [], shotTimeline = [], totalDuration = 30.0;
+
+  async function loadTexture(url) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    return { tex, w: img.naturalWidth, h: img.naturalHeight };
+  }
+
+  function renderCameraToFBO(fbo, cam, timeSec, aspect) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.viewport(0, 0, fbW, fbH);
+    gl.clearColor(0.02, 0.02, 0.02, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    const proj = mat4Perspective(cam.fov, aspect, 0.05, 80.0);
+    const view = mat4LookAt(cam.eye, cam.target, cam.up);
+
+    gl.useProgram(progPlane);
+    gl.bindVertexArray(vaoPlane);
+    gl.uniformMatrix4fv(gl.getUniformLocation(progPlane, 'uProj'), false, proj);
+    gl.uniformMatrix4fv(gl.getUniformLocation(progPlane, 'uView'), false, view);
+    gl.uniform1f(gl.getUniformLocation(progPlane, 'uTime'), timeSec);
+
+    const baseFovRad = ((scriptCfg.base_fov ?? 42) * Math.PI) / 180;
+    const tanHalfBase = Math.tan(baseFovRad * 0.5);
+
+    for (const pl of loadedPlanes) {
+      const z = pl.cfg.z;
+      const overscan = pl.cfg.overscan ?? 1.24;
+      const worldH = 2.0 * z * tanHalfBase * overscan;
+      const worldW = worldH * aspect;
+
+      const defocus = Math.abs(z - cam.focusZ);
+      const blurPx = Math.min(pl.cfg.max_blur ?? 12.0, defocus * cam.aperture * (pl.cfg.dof_scale ?? 1.0));
+      const windMode = pl.cfg.wind_mode === 'skirt' ? 2.0 : (pl.cfg.wind_mode === 'free' ? 0.0 : (pl.cfg.wind_anchor === 0 ? 0.0 : 1.0));
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, pl.tex);
+      gl.uniform1i(gl.getUniformLocation(progPlane, 'uTex'), 0);
+      gl.uniform2f(gl.getUniformLocation(progPlane, 'uTexelSize'), 1.0 / pl.w, 1.0 / pl.h);
+      gl.uniform1f(gl.getUniformLocation(progPlane, 'uPlaneZ'), z);
+      gl.uniform2f(gl.getUniformLocation(progPlane, 'uPlaneSize'), worldW, worldH);
+      gl.uniform1f(gl.getUniformLocation(progPlane, 'uWindAmp'), pl.cfg.wind_amp ?? 0.0);
+      gl.uniform1f(gl.getUniformLocation(progPlane, 'uWindFreq'), pl.cfg.wind_freq ?? 1.6);
+      gl.uniform1f(gl.getUniformLocation(progPlane, 'uWindMode'), windMode);
+      gl.uniform1f(gl.getUniformLocation(progPlane, 'uFloatAmp'), pl.cfg.float_amp ?? 0.0);
+      gl.uniform1f(gl.getUniformLocation(progPlane, 'uBlurRadius'), blurPx);
+      gl.uniform1f(gl.getUniformLocation(progPlane, 'uIsOpaque'), pl.cfg.opaque ? 1.0 : 0.0);
+      gl.uniform1f(gl.getUniformLocation(progPlane, 'uRimWarmth'), pl.cfg.rim_warmth ?? 0.0);
+
+      gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
+    }
+  }
+
+  function renderAtTime(t) {
+    if (!scriptCfg || !loadedPlanes.length) return;
+    const w = scriptCfg.output.width;
+    const h = scriptCfg.output.height;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    ensureFBOs(w, h);
+    const aspect = w / h;
+
+    const clampedT = Math.max(0, Math.min(totalDuration - 1e-4, t));
+    let activeIdx = 0;
+    for (let i = 0; i < shotTimeline.length; i++) {
+      if (clampedT >= shotTimeline[i].start && clampedT < shotTimeline[i].end) {
+        activeIdx = i;
+        break;
+      }
+    }
+    const cur = shotTimeline[activeIdx];
+    const uA = (clampedT - cur.start) / Math.max(0.001, cur.dur);
+    const camA = evaluateRig(cur.shot, uA, clampedT);
+    renderCameraToFBO(fboA, camA, clampedT, aspect);
+
+    let blendB = 0.0;
+    const next = shotTimeline[activeIdx + 1];
+    const dissDur = cur.shot.dissolve_out ?? 0.0;
+    if (next && dissDur > 0.001 && (cur.end - clampedT) < dissDur) {
+      const p = 1.0 - (cur.end - clampedT) / dissDur;
+      blendB = smoothstep(p);
+      const camB = evaluateRig(next.shot, Math.max(0, (clampedT - next.start) / next.dur), clampedT);
+      renderCameraToFBO(fboB, camB, clampedT, aspect);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.BLEND);
+    gl.useProgram(progPost);
+    gl.bindVertexArray(vaoPost);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texA);
+    gl.uniform1i(gl.getUniformLocation(progPost, 'uSceneA'), 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, texB);
+    gl.uniform1i(gl.getUniformLocation(progPost, 'uSceneB'), 1);
+
+    const atm = scriptCfg.atmosphere || {};
+    gl.uniform1f(gl.getUniformLocation(progPost, 'uBlendB'), blendB);
+    gl.uniform1f(gl.getUniformLocation(progPost, 'uTime'), clampedT);
+    gl.uniform2f(gl.getUniformLocation(progPost, 'uRes'), w, h);
+    gl.uniform2f(gl.getUniformLocation(progPost, 'uSunUv'), atm.sun_x ?? 0.22, atm.sun_y ?? 0.92);
+    gl.uniform1f(gl.getUniformLocation(progPost, 'uGodRayAmt'), atm.god_rays ?? 0.14);
+    gl.uniform1f(gl.getUniformLocation(progPost, 'uGrainAmt'), atm.film_grain ?? 0.018);
+    gl.uniform1f(gl.getUniformLocation(progPost, 'uVignetteAmt'), atm.vignette ?? 0.22);
+    gl.uniform1f(gl.getUniformLocation(progPost, 'uLetterbox'), atm.letterbox ?? 0.0);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.finish();
+
+    drawShowcaseHUD(w, h, clampedT, activeIdx, cur, uA, camA);
+  }
+
+  async function initFromServer() {
+    const resp = await fetch('/director_script.json');
+    scriptCfg = await resp.json();
+
+    shotTimeline = [];
+    let cursor = 0;
+    for (const s of scriptCfg.shots) {
+      shotTimeline.push({ start: cursor, end: cursor + s.duration, dur: s.duration, shot: s });
+      cursor += s.duration;
+    }
+    const credDur = (scriptCfg.credits && scriptCfg.credits.enabled) ? (scriptCfg.credits.duration ?? 5.0) : 0;
+    if (credDur > 0 && shotTimeline.length > 0) {
+      // Extend last shot's gentle motion smoothly underneath the fading credits card
+      const last = shotTimeline[shotTimeline.length - 1];
+      last.end += credDur;
+      last.dur += credDur;
+      cursor += credDur;
+    }
+    totalDuration = cursor;
+
+    const sorted = [...scriptCfg.planes].sort((a, b) => b.z - a.z);
+    loadedPlanes = [];
+    for (const p of sorted) {
+      const tObj = await loadTexture('/planes/' + p.file);
+      loadedPlanes.push({ cfg: p, ...tObj });
+    }
+
+    window.__CINEMA_READY__ = true;
+    window.__CINEMA_DURATION__ = totalDuration;
+    window.renderAtTime = renderAtTime;
+
+    if (new URLSearchParams(location.search).get('live') === '1') {
+      const t0 = performance.now();
+      const tick = (now) => {
+        renderAtTime(((now - t0) / 1000) % totalDuration);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    } else {
+      renderAtTime(0);
+    }
+  }
+
+  initFromServer().catch(err => {
+    window.__CINEMA_ERROR__ = String(err);
+    console.error(err);
+  });
+})();
+</script>
+</body>
+</html>
