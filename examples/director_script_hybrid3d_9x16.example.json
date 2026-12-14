@@ -1,0 +1,109 @@
+{
+  "title": "Alpine Cliff Hybrid 3D Depth-Mesh Vertigo — Ultimate Showcase",
+  "base_fov": 42,
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 60,
+    "filename": "Alpine_Cliff_Hybrid3D_9x16_60fps.mp4"
+  },
+  "hud": {
+    "enabled": true,
+    "brand": "SERAYUN LAB  ·  serayun-spatial-cinema v2",
+    "sub_badge": "HYBRID 3D DEPTH-MESH + RGBA  ·  0 AI VIDEO CREDITS"
+  },
+  "credits": {
+    "enabled": true,
+    "duration": 5.0,
+    "eyebrow": "SERAYUN ATELIER  ·  HYBRID 3D SPATIAL ENGINE",
+    "title": "SERAYUN SPATIAL CINEMA v2",
+    "lines": [
+      "1 Flat Photo  ·  Zero Morphing  ·  Zero Floating  ·  Zero Stretching",
+      "Nano Banana Inpaint BG  +  Depth Anything V2 3D Relief Mesh (WebGL2)",
+      "github.com/serayun/serayun-spatial-cinema",
+      "Concept: Yun  |  Engine & Direction: Genie  |  SERAYUN LAB"
+    ]
+  },
+  "atmosphere": {
+    "sun_x": 0.78,
+    "sun_y": 0.90,
+    "god_rays": 0.12,
+    "film_grain": 0.018,
+    "vignette": 0.22,
+    "letterbox": 0.0
+  },
+  "depth_mesh": {
+    "bg_image": "plane_valley.png",
+    "bg_z": 10.50,
+    "bg_overscan": 1.48,
+    "bg_dof_scale": 0.55,
+    "bg_max_blur": 8.0,
+    "image": "fg_unified_rgba.png",
+    "depth": "fg_depth_clean.png",
+    "z_near": 1.45,
+    "z_far": 3.55,
+    "depth_gamma": 0.88,
+    "overscan": 1.18,
+    "dof_scale": 0.95,
+    "max_blur": 7.5
+  },
+  "shots": [
+    {
+      "name": "Serene Alpine Portrait",
+      "rig": "telephoto_closeup",
+      "direction": 1,
+      "duration": 8.0,
+      "heroZ": 2.85,
+      "targetX": -0.10,
+      "targetY": 0.56,
+      "intensity": 0.55,
+      "fovStart": 21.5,
+      "fovEnd": 19.5,
+      "focusStart": 2.85,
+      "focusEnd": 2.85,
+      "aperture": 1.4,
+      "dissolve_out": 0.0,
+      "hud_title": "Serene Alpine Portrait (Wait for it...)",
+      "hud_desc": "Razor-sharp RGBA silhouette over inpainted 3,000m valley"
+    },
+    {
+      "name": "Hybrid 3D Pull-Back Cliff Reveal",
+      "rig": "dolly_pullback_reveal",
+      "duration": 9.0,
+      "heroZ": 2.85,
+      "startTargetX": -0.10,
+      "startTargetY": 0.56,
+      "endTargetX": 0.0,
+      "endTargetY": -0.02,
+      "zStart": -0.20,
+      "zEnd": 0.22,
+      "intensity": 0.90,
+      "fovStart": 20.0,
+      "fovEnd": 42.5,
+      "focusStart": 2.85,
+      "focusEnd": 2.85,
+      "aperture": 1.2,
+      "dissolve_out": 0.0,
+      "hud_title": "Hybrid 3D Relief Pull-Back Cliff Reveal",
+      "hud_desc": "Sculpted 3D rock wall & grounded feet — zero stretching"
+    },
+    {
+      "name": "Hitchcock Vertigo Abyss Zoom",
+      "rig": "vertigo_dolly_zoom",
+      "duration": 8.0,
+      "heroZ": 2.85,
+      "targetX": 0.0,
+      "targetY": 0.02,
+      "zStart": 0.26,
+      "zEnd": -0.80,
+      "intensity": 1.0,
+      "fovStart": 36.0,
+      "focusStart": 2.85,
+      "focusEnd": 2.85,
+      "aperture": 1.35,
+      "dissolve_out": 0.0,
+      "hud_title": "Hybrid 3D Hitchcock Vertigo Dolly-Zoom",
+      "hud_desc": "10.5m abyss surges while 3D cliff & subject stay rock-solid"
+    }
+  ]
+}

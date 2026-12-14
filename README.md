@@ -1,84 +1,75 @@
-# SeraYun Spatial Cinema
+# SeraYun Spatial Cinema `v2.0`
 
 > **One Flat Photo → 60fps Multi-Angle 3D Spatial Cinema**  
-> **Nano Banana RGBA Depth Planes + Original GPU WebGL2 3D Engine · 0 AI Video Credits · 0 Morphing**  
-> 🎬 **Watch the 60fps Official Showcase on YouTube**: https://youtu.be/k8LMDqIGp-8
+> **v2.0 Hybrid 3D Depth-Mesh (Nano Banana Inpaint BG + Local Depth Anything V2 ONNX 3D Relief Mesh) · 0 AI Video Credits · 0 Morphing · 0 Floating**  
+> 🎬 **16:9 Official Showcase (YouTube)**: https://youtu.be/k8LMDqIGp-8
 
-![SeraYun Spatial Cinema Showcase](assets/showcase_preview.png)
+![SeraYun Spatial Cinema v2 Hybrid 3D Cliff Vertigo](assets/hybrid3d_cliff_preview.png)
 
-**SeraYun Spatial Cinema** is a lightweight, zero-dependency, GPU-accelerated 3D spatial cinema engine and Agent Skill built by **SeraYun Atelier / SeraYun Lab**.
+**SeraYun Spatial Cinema** is a lightweight, GPU-accelerated 3D spatial cinema engine and Agent Skill built by **SeraYun Atelier / SeraYun Lab**.
 
-Instead of spending expensive AI video generation credits (or suffering from face morphing and rigid CPU 2D image warping), it combines **Nano Banana** for pixel-locked RGBA depth-plane decomposition with a custom **WebGL2 GPU 3D Shader Engine** to render 1080p 60fps multi-angle cinema films in ~60 seconds.
-
----
-
-## Key Features
-
-- **Nano Banana → True 3D Depth Planes**: Split any single flat artwork or photograph into 3–5 pixel-locked layers (opaque inpainted background + transparent 4-channel RGBA midground, hero, and foreground planes).
-- **Subdivided 36×24 Vertex Wind-Wave Mesh**: Organic breeze simulation per plane — `rooted` (swaying grass & wildflowers), `skirt` (face-locked lower-dress billow), and `free` (floating petals & particles).
-- **Physical Thin-Lens Rack Focus (DoF)**: Real-time 12-tap Vogel-Disk bokeh blur per plane driven by `|plane.z - camera.focusZ|`.
-- **9 Built-In Cinema Camera Rigs**:
-  | Rig | Cinematic Effect |
-  | :--- | :--- |
-  | `crane_reveal` | Low-angle rise through foreground flora with rack-focus pull |
-  | `telephoto_closeup` | Reframed 60–75mm portrait close-up with creamy shallow bokeh |
-  | `rail_slider` | Smooth lateral cinema slider showcasing deep multi-plane parallax |
-  | `dolly_push_in` | Majestic IMAX forward push-in compressing background depth |
-  | `vertigo_dolly_zoom` | Hitchcock counter-zoom locking hero size while distant horizon surges |
-  | `grand_onetake` | Unbroken 30s sweeping crane → parallax arc → intimate push-in |
-  | `figure8_dream` | Continuous ethereal Lissajous floating camera |
-  | `handheld_35mm` | Organic micro-breathing 35mm cinema handheld |
-  | `orbit_arc` | Dramatic perspective arc around the hero plane |
-- **Built-In Tech Showcase HUD & Native Ending Credits**: Toggle live lens telemetry (`mm`, `Focus Z`, `Rig`, `Timecode`) and minimalist A24-style ending credits directly from `director_script.json`.
-- **Zero Python/CUDA Dependency Hell**: Runs on **Node.js 20+**, **Google Chrome (WebGL2)**, and **FFmpeg** across Windows, macOS, and Linux — with 3 parallel GPU workers (~9× faster than CPU warping) and an instant `--preview` live 60fps browser mode.
+### What's New in `v2.0`
+- **Hybrid 3D Depth-Mesh Mode (`Zero Floating · Zero Stretching`)**: Combines a **Nano Banana** cleanly inpainted background plate with a **66,000-vertex (`220×300`) WebGL2 3D Relief Depth-Mesh** driven by local **Depth Anything V2 Small (ONNX)** (`engine/estimate_depth.py`) and edge-dilated RGBA alpha masking. Feet stay permanently grounded to sloped terrain while close-up hair/shoulder silhouettes remain razor-sharp!
+- **Pure Local 3D Depth Mode (`Zero Cloud APIs`)**: Drop any single photo into `estimate_depth.py` (~2 seconds locally via `onnxruntime`) and render continuous 3D geometry with zero external API calls.
+- **Native 9:16 Vertical Reels / Shorts HUD & Credits**: Automatic safe-zone responsive HUD layout when `height > width` (`1080×1920`).
+- **10 Built-In Cinema Camera Rigs**: Added `dolly_pullback_reveal` (tight serene telephoto portrait → dizzying wide cliff/environment plot-twist reveal!).
 
 ---
 
-## Pipeline Overview
+## Three Operating Modes
 
-### Stage 1: Extract RGBA Depth Planes with Nano Banana
-Use **Nano Banana** (Gemini Nano Banana 3 / Antigravity `image-generator`) with your source image as reference:
+| Mode | Requirements | Best For |
+| :--- | :--- | :--- |
+| **1. Multi-Plane RGBA (`v1`)** | Nano Banana RGBA planes + WebGL2 | Portraits, meadows, illustrations with organic vertex wind-wave cloth/foliage |
+| **2. Local 3D Depth-Mesh (`v2`)** | Single photo + local `onnxruntime` (0 APIs) | Instant 1-photo 3D sculpted terrain, axial dolly-in & Vertigo zooms |
+| **3. Hybrid 3D Depth-Mesh (`v2`)** | Nano Banana Inpainted BG + Local Depth Map | **Highest cinema quality** — dramatic cliffs, steep slopes, tight close-ups + wide pull-backs with zero floating and zero occlusion stretching |
 
-1. **`plane_bg.png`** (Opaque Background): Remove hero, midground petals, and foreground framing elements; seamlessly inpaint the background behind them.
-2. **`plane_hero.png`**, **`plane_petals.png`**, **`plane_fg.png`** (4-Channel RGBA PNGs): Extract each depth plane using pixel-locked transparency prompts:
-   ```text
-   Using <source_image> as the exact reference image, extract ONLY <target plane>.
-   Output a PNG with a 100% true transparent alpha background (no solid color fill,
-   no white background, no black background, no checkerboard pattern).
-   Preserve exact original framing, perspective, lighting, and exact pixel coordinates—
-   do not crop, zoom, pan, add borders, or shift any element.
-   ```
+---
 
-### Stage 2: Direct & Render at 60fps on GPU WebGL2
+## 10 Cinema Camera Rigs
 
-Place your extracted planes in `<project_dir>/planes/` and create `<project_dir>/director_script.json` (see [`examples/director_script.example.json`](examples/director_script.example.json)).
+| Rig | Cinematic Effect |
+| :--- | :--- |
+| `dolly_pullback_reveal` | Tight serene telephoto portrait pulling back into a dizzying wide reveal |
+| `vertigo_dolly_zoom` | Hitchcock counter-zoom locking hero size while distant horizon/abyss surges |
+| `telephoto_closeup` | Reframed 60–75mm portrait close-up with Vogel-Disk shallow bokeh |
+| `crane_reveal` | Low-angle rise through foreground flora with physical rack-focus pull |
+| `rail_slider` | Smooth lateral cinema slider showcasing deep multi-plane parallax |
+| `dolly_push_in` | Majestic IMAX forward push-in compressing background depth |
+| `grand_onetake` | Unbroken 30s sweeping crane → parallax arc → intimate push-in |
+| `figure8_dream` | Continuous ethereal Lissajous floating camera |
+| `handheld_35mm` | Organic micro-breathing 35mm cinema handheld |
+| `orbit_arc` | Dramatic perspective arc around the hero plane |
 
-**Live 60fps interactive preview in Chrome:**
+---
+
+## Quick Start
+
+### 1. Generate Local 3D Depth Map (Optional — for `v2` Depth / Hybrid Modes)
 ```bash
-node engine/render_cinema.mjs --script examples/director_script.example.json --preview
+pip install onnxruntime opencv-python huggingface_hub
+python engine/estimate_depth.py --image photo.jpg --out project/planes/depth_map.png
 ```
 
-**Render 1080p 60fps MP4 with 3 parallel GPU workers (and optional BGM):**
+### 2. Live 60fps Preview or Parallel GPU Render
 ```bash
-node engine/render_cinema.mjs \
-  --script path/to/director_script.json \
-  --workers 3 \
-  --audio path/to/soundtrack.wav
+# Live 60fps interactive browser preview
+node engine/render_cinema.mjs --script project/director_script.json --preview
+
+# Render 60fps MP4 across 3 parallel GPU WebGL2 workers (~65s for 1,800 frames)
+node engine/render_cinema.mjs --script project/director_script.json --workers 3 --audio soundtrack.wav
 ```
 
 ---
 
-## Requirements
-
-- **Node.js 20+** (uses built-in `http`, `fetch`, `WebSocket` — zero `npm install` required)
-- **Google Chrome / Chromium** (with WebGL2 GPU support)
-- **FFmpeg** on `PATH` (or set `FFMPEG_PATH`)
+## Multi-Plane Showcase (`v1` 16:9 Meadow)
+![SeraYun Spatial Cinema v1 Meadow Showcase](assets/showcase_preview.png)
 
 ---
 
 ## Credits & License
-
 - **Concept**: Yun
 - **Engine & Direction**: Genie (`Gemini 4 Neon`) · **SeraYun Atelier / SeraYun Lab**
 - **RGBA Depth-Plane Decomposition**: Nano Banana
+- **Local Depth Estimation**: Depth Anything V2 Small (ONNX)
 - **License**: [MIT](LICENSE)
