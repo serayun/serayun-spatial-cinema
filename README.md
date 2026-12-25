@@ -4,7 +4,9 @@
 > **GPU WebGL2 Relief Depth-Mesh + Optional RGBA Multi-Plane Compositing · 0 AI Video Generation Credits**  
 > 🎬 **16:9 Showcase (YouTube)**: https://youtu.be/k8LMDqIGp-8 · 📱 **9:16 Hybrid 3D Shorts**: https://youtube.com/shorts/CB6_Zn3CAdI
 
-![SeraYun Spatial Cinema Hybrid 3D Cliff Vertigo](assets/hybrid3d_cliff_preview.png)
+![Left: one still photo. Right: the same photo filmed by a 3D camera pulling back over the cliff](assets/demo.gif)
+
+*Left: one still photo. Right: the same photo, filmed with a virtual 3D camera. No AI video model.*
 
 **SeraYun Spatial Cinema** is an open-source, zero-npm-dependency GPU WebGL2 3D spatial cinema renderer and AI Agent Skill built by **SeraYun Atelier / SeraYun Lab**. Instead of sending a photo to a video-diffusion model (which consumes video credits and risks frame-to-frame facial or structural morphing), it reconstructs spatial geometry from a single photograph and films it with deterministic virtual 3D cameras.
 
