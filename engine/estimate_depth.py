@@ -61,9 +61,11 @@ def estimate_depth(
     d_min, d_max = float(np.percentile(depth, 0.5)), float(np.percentile(depth, 99.5))
     depth_norm = np.clip((depth - d_min) / max(1e-6, d_max - d_min), 0.0, 1.0)
 
-    # Edge-preserving bilateral smooth to prevent jagged mesh spikes while keeping crisp edges
+    # Close 2-4px pinholes on thin foreground features (crowns, glasses, brushes) + edge-preserving bilateral smooth
     depth_u8 = (depth_norm * 255.0).astype(np.uint8)
-    depth_smooth = cv2.bilateralFilter(depth_u8, d=7, sigmaColor=24, sigmaSpace=24)
+    close_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    depth_closed = cv2.morphologyEx(depth_u8, cv2.MORPH_CLOSE, close_kernel)
+    depth_smooth = cv2.bilateralFilter(depth_closed, d=7, sigmaColor=24, sigmaSpace=24)
 
     abs_out = os.path.abspath(out_path)
     out_dir = os.path.dirname(abs_out)

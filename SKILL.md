@@ -1,18 +1,19 @@
 ---
 name: serayun-spatial-cinema
 description: >-
-  SeraYun Lab's GPU WebGL2 3D spatial cinema pipeline (v2.1): turn a single flat
+  SeraYun Lab's GPU WebGL2 3D spatial cinema pipeline (v2.2): turn a single flat
   image into a deterministic 60fps multi-angle 3D cinema film with 0 AI video
-  generation credits. Supports 3 modes—(1) Local 3D Depth-Mesh via Depth
-  Anything V2 Small ONNX (no Nano Banana required), (2) Multi-Plane RGBA with
-  36x24 vertex wind-wave meshes, and (3) Hybrid 3D Depth-Mesh (Nano Banana
-  inpainted background + RGBA alpha-masked 66,000-vertex 3D relief mesh)—with 10
-  cinema camera rigs, Vogel-disk thin-lens rack focus, 16:9 & 9:16 responsive
-  HUD, native ending credits, pre-flight validation, silence-padded audio muxing,
-  and post-render full-decode frame/audio verification.
+  generation credits. Supports 3 modes—(1) Local 2-Layer Anti-Stretch LDI 3D
+  Depth-Mesh via Depth Anything V2 Small ONNX (0 Nano Banana calls; RGB-guided
+  silhouette snap + cliff feathering + 8-ray lower-depth background inpainting),
+  (2) Multi-Plane RGBA with 36x24 vertex wind-wave meshes, and (3) Hybrid 3D
+  Depth-Mesh (Nano Banana inpainted background + RGBA alpha-masked 96,000-vertex
+  3D relief mesh)—with 10 cinema camera rigs, Vogel-disk thin-lens rack focus,
+  16:9 & 9:16 responsive HUD, native ending credits, pre-flight validation,
+  silence-padded audio muxing, and post-render full-decode frame/audio verification.
 ---
 
-# SeraYun Spatial Cinema (`serayun-spatial-cinema` v2.1)
+# SeraYun Spatial Cinema (`serayun-spatial-cinema` v2.2)
 
 Turn **one flat image** (`16:9`, `9:16`, or custom even resolution) into a deterministic **multi-angle 3D spatial cinema video** on a zero-dependency Node.js + Headless Chrome WebGL2 + FFmpeg pipeline—with **0 AI video generation credits** and no generative frame-to-frame identity morphing.
 
@@ -30,15 +31,15 @@ Turn **one flat image** (`16:9`, `9:16`, or custom even resolution) into a deter
 
 ## Mode Workflows
 
-### Mode 1 — Pure Local 3D Depth-Mesh (No Nano Banana Required)
+### Mode 1 — Pure Local 3D Depth-Mesh (No Nano Banana Required · Auto 2-Layer LDI Anti-Stretch in v2.2!)
 1. Copy your source image to `<project_dir>/planes/source.jpg`.
-2. Estimate an 8-bit smooth depth map locally with **Depth Anything V2 Small (ONNX)**:
+2. Estimate an 8-bit smooth depth map locally with **Depth Anything V2 Small (ONNX)** (includes `5×5` morphological pinhole closing so thin crowns, glasses, and brushes stay unbroken):
    ```bash
    pip install onnxruntime opencv-python huggingface_hub
    python engine/estimate_depth.py --image "<project_dir>/planes/source.jpg" --out "<project_dir>/planes/depth_map.png"
    ```
    *(First run downloads `onnx-community/depth-anything-v2-small` ~99 MB into the local Hugging Face cache; subsequent runs work offline. Checks write integrity and exact dimensions before printing `DEPTH_OK`.)*
-3. Configure `depth_mesh` in `<project_dir>/director_script.json` (see `examples/director_script_local_depth.example.json`):
+3. Configure `depth_mesh` in `<project_dir>/director_script.json` (see `examples/director_script_local_depth.example.json`). In `v2.2`, whenever `bg_image` is omitted, `stage.html` automatically runs **2-Layer RGB-Guided LDI Disocclusion** (Pass 1: 8-ray lower-depth background inpaint underlay; Pass 2: `320×300` RGB-snapped foreground relief with smooth per-pixel cliff feathering and comfort depth clamping on high-contrast character scenes; set `"single_sheet": true` or `"lock_z_range": true` only if you explicitly want legacy raw single-sheet behavior):
    ```json
    "depth_mesh": {
      "image": "source.jpg",

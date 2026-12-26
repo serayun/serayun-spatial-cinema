@@ -1,4 +1,4 @@
-﻿// SeraYun Spatial Cinema v2.1 — Parallel GPU WebGL2 Director Renderer
+﻿// SeraYun Spatial Cinema v2.2 — Parallel GPU WebGL2 Director Renderer
 // Zero external npm dependencies (uses Node.js built-in http, WebSocket, fetch, child_process)
 import http from 'http';
 import fs from 'fs';
@@ -508,7 +508,7 @@ async function main() {
   fs.mkdirSync(qaDir, { recursive: true });
 
   const tStart = Date.now();
-  console.log(`SeraYun Spatial Cinema v2.1 [${mode}]: ${width}x${height} @ ${fps}fps | ${totalDuration}s (${totalFrames} frames) | ${args.workers} GPU workers`);
+  console.log(`SeraYun Spatial Cinema v2.2 [${mode}]: ${width}x${height} @ ${fps}fps | ${totalDuration}s (${totalFrames} frames) | ${args.workers} GPU workers`);
 
   try {
     const workers = Math.min(args.workers, totalFrames);
@@ -586,7 +586,7 @@ async function main() {
     const sizeMb = (fs.statSync(finalOut).size / (1024 * 1024)).toFixed(2);
     console.log(JSON.stringify({
       ok: true,
-      engine: 'SeraYun Spatial Cinema WebGL2 v2.1',
+      engine: 'SeraYun Spatial Cinema WebGL2 v2.2',
       mode,
       output_mp4: finalOut,
       size_mb: Number(sizeMb),

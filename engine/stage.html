@@ -131,7 +131,7 @@
   }`;
 
   // =========================================================================
-  // SHADER 1B: TRUE 3D RELIEF DEPTH-MESH (RAY-UNPROJECTED CONTINUOUS GEOMETRY)
+  // SHADER 1B: TRUE 3D RELIEF DEPTH-MESH (2-LAYER LDI ANTI-STRETCH + HYBRID RGBA)
   // =========================================================================
   const depthVS = `#version 300 es
   precision highp float;
@@ -142,6 +142,9 @@
   uniform mat4 uProj;
   uniform mat4 uView;
   uniform sampler2D uDepthTex;
+  uniform sampler2D uLdiTex;
+  uniform float uLdiMode;
+  uniform float uPass;
   uniform float uZNear;
   uniform float uZFar;
   uniform float uDepthGamma;
@@ -151,11 +154,24 @@
 
   out vec2 vUv;
   out float vWorldZ;
+  out float vDepthRaw;
+  out float vWall;
 
   void main() {
     vUv = aUv;
-    float d = texture(uDepthTex, aUv).r;
-    float zDist = mix(uZFar, uZNear, pow(clamp(d, 0.0, 1.0), uDepthGamma));
+    float d = 0.0;
+    float zBias = 0.0;
+    if (uLdiMode > 0.5) {
+      vec4 ldi = texture(uLdiTex, aUv);
+      d = (uPass < 0.5) ? ldi.g : ldi.r;
+      vWall = (uPass > 0.5) ? ldi.b : 0.0;
+      zBias = (uPass < 0.5) ? 0.035 : 0.0;
+    } else {
+      d = texture(uDepthTex, aUv).r;
+      vWall = 0.0;
+    }
+    vDepthRaw = d;
+    float zDist = mix(uZFar, uZNear, pow(clamp(d, 0.0, 1.0), uDepthGamma)) + zBias;
     vWorldZ = zDist;
 
     // Exact optical ray unprojection from reference camera origin (0,0,0)
@@ -172,9 +188,14 @@
 
   in vec2 vUv;
   in float vWorldZ;
+  in float vDepthRaw;
+  in float vWall;
   out vec4 fragColor;
 
   uniform sampler2D uTex;
+  uniform sampler2D uLdiTex;
+  uniform float uLdiMode;
+  uniform float uPass;
   uniform vec2 uTexelSize;
   uniform float uFocusZ;
   uniform float uAperture;
@@ -186,7 +207,15 @@
     float a0 = mix(1.0, c0.a, uUseAlpha);
     if (uUseAlpha > 0.5 && a0 < 0.02) discard;
 
-    float blurR = clamp(abs(vWorldZ - uFocusZ) * uAperture, 0.0, uMaxBlur);
+    if (uLdiMode > 0.5 && uPass > 0.5) {
+      vec4 ldi = texture(uLdiTex, vUv);
+      float wall = max(ldi.b, vWall * 0.85);
+      a0 = 1.0 - smoothstep(0.20, 0.66, wall);
+      if (a0 < 0.02) discard;
+    }
+
+    float extraBgBlur = (uLdiMode > 0.5 && uPass < 0.5) ? 1.35 : 0.0;
+    float blurR = clamp(abs(vWorldZ - uFocusZ) * uAperture + extraBgBlur, 0.0, uMaxBlur + extraBgBlur);
     if (blurR < 0.35) {
       fragColor = vec4(c0.rgb, a0);
       return;
@@ -202,15 +231,23 @@
       float fi = float(i);
       float r = sqrt(fi / float(SAMPLES)) * blurR;
       float theta = fi * GOLDEN_ANGLE;
-      vec2 offset = vec2(cos(theta), sin(theta)) * r * uTexelSize;
-      vec4 s = texture(uTex, clamp(vUv + offset, vec2(0.001), vec2(0.999)));
-      float sa = mix(1.0, s.a, uUseAlpha);
-      premulSum += s.rgb * sa;
-      alphaSum += sa;
-      weightSum += 1.0;
+      vec2 sUv = clamp(vUv + vec2(cos(theta), sin(theta)) * r * uTexelSize, vec2(0.001), vec2(0.999));
+      if (uLdiMode > 0.5) {
+        float sD = (uPass < 0.5) ? texture(uLdiTex, sUv).g : texture(uLdiTex, sUv).r;
+        float w = (uPass > 0.5 && abs(sD - vDepthRaw) > 0.08) ? 0.0 : 1.0;
+        premulSum += texture(uTex, sUv).rgb * a0 * w;
+        alphaSum += a0 * w;
+        weightSum += w;
+      } else {
+        vec4 s = texture(uTex, sUv);
+        float sa = mix(1.0, s.a, uUseAlpha);
+        premulSum += s.rgb * sa;
+        alphaSum += sa;
+        weightSum += 1.0;
+      }
     }
 
-    float outA = alphaSum / weightSum;
+    float outA = (uLdiMode > 0.5) ? a0 : (alphaSum / weightSum);
     vec3 outRgb = (alphaSum > 0.0005) ? (premulSum / alphaSum) : c0.rgb;
     fragColor = vec4(outRgb, outA);
   }`;
@@ -363,8 +400,8 @@
   gl.bindVertexArray(null);
   const vaoPost = gl.createVertexArray();
 
-  // High-density 220x300 3D Relief Mesh VAO (for continuous Depth-Map 3D geometry!)
-  const DGRID_X = 220, DGRID_Y = 300;
+  // High-density 320x300 3D Relief Mesh VAO (crisp for both 16:9 widescreen & 9:16 vertical!)
+  const DGRID_X = 320, DGRID_Y = 300;
   const dVerts = new Float32Array((DGRID_X + 1) * (DGRID_Y + 1) * 4);
   let dvp = 0;
   for (let y = 0; y <= DGRID_Y; y++) {
@@ -913,7 +950,269 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.generateMipmap(gl.TEXTURE_2D);
-    return { tex, w: img.naturalWidth, h: img.naturalHeight };
+    return { tex, w: img.naturalWidth, h: img.naturalHeight, img };
+  }
+
+  function makeLinearCanvasTex(cvs) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cvs);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+
+  function boxMax1D2D(src, dst, tmp, w, h, r) {
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        let mx = 0;
+        const x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r);
+        for (let xx = x0; xx <= x1; xx++) if (src[row + xx] > mx) mx = src[row + xx];
+        tmp[row + x] = mx;
+      }
+    }
+    for (let y2 = 0; y2 < h; y2++) {
+      const y0 = Math.max(0, y2 - r), y1 = Math.min(h - 1, y2 + r);
+      for (let x2 = 0; x2 < w; x2++) {
+        let mx2 = 0;
+        for (let yy = y0; yy <= y1; yy++) if (tmp[yy * w + x2] > mx2) mx2 = tmp[yy * w + x2];
+        dst[y2 * w + x2] = mx2;
+      }
+    }
+  }
+
+  function boxMin1D2D(src, dst, tmp, w, h, r) {
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        let mn = 1;
+        const x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r);
+        for (let xx = x0; xx <= x1; xx++) if (src[row + xx] < mn) mn = src[row + xx];
+        tmp[row + x] = mn;
+      }
+    }
+    for (let y2 = 0; y2 < h; y2++) {
+      const y0 = Math.max(0, y2 - r), y1 = Math.min(h - 1, y2 + r);
+      for (let x2 = 0; x2 < w; x2++) {
+        let mn2 = 1;
+        for (let yy = y0; yy <= y1; yy++) if (tmp[yy * w + x2] < mn2) mn2 = tmp[yy * w + x2];
+        dst[y2 * w + x2] = mn2;
+      }
+    }
+  }
+
+  function boxBlur1D2D(src, dst, tmp, w, h, r) {
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        let s = 0, c = 0;
+        const x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r);
+        for (let xx = x0; xx <= x1; xx++) { s += src[row + xx]; c++; }
+        tmp[row + x] = s / c;
+      }
+    }
+    for (let y2 = 0; y2 < h; y2++) {
+      const y0 = Math.max(0, y2 - r), y1 = Math.min(h - 1, y2 + r);
+      for (let x2 = 0; x2 < w; x2++) {
+        let s2 = 0, c2 = 0;
+        for (let yy = y0; yy <= y1; yy++) { s2 += tmp[yy * w + x2]; c2++; }
+        dst[y2 * w + x2] = s2 / c2;
+      }
+    }
+  }
+
+  // Zero-Credit Mode 1 Auto 2-Layer LDI Builder (0 Nano Banana calls!)
+  function buildAutoTwoLayerLDI(colorImg, depthImg, fullW, fullH) {
+    const maxLong = 860;
+    const scale = Math.min(1, maxLong / Math.max(fullW || 1280, fullH || 720));
+    const pw = Math.max(180, Math.round((fullW || 1280) * scale));
+    const ph = Math.max(180, Math.round((fullH || 720) * scale));
+    const N = pw * ph;
+
+    const cCvs = document.createElement('canvas'); cCvs.width = pw; cCvs.height = ph;
+    const cCtx = cCvs.getContext('2d', { willReadFrequently: true });
+    cCtx.drawImage(colorImg, 0, 0, pw, ph);
+    const rgb = cCtx.getImageData(0, 0, pw, ph).data;
+
+    const dCvs = document.createElement('canvas'); dCvs.width = pw; dCvs.height = ph;
+    const dCtx = dCvs.getContext('2d', { willReadFrequently: true });
+    dCtx.drawImage(depthImg, 0, 0, pw, ph);
+    const dBytes = dCtx.getImageData(0, 0, pw, ph).data;
+
+    const dRaw = new Float32Array(N), tmp = new Float32Array(N);
+    for (let i = 0; i < N; i++) dRaw[i] = dBytes[i * 4] / 255.0;
+
+    const dDil = new Float32Array(N), dClosed = new Float32Array(N);
+    boxMax1D2D(dRaw, dDil, tmp, pw, ph, 3);
+    boxMin1D2D(dDil, dClosed, tmp, pw, ph, 2);
+
+    const dSnapped = new Float32Array(N);
+    for (let py = 0; py < ph; py++) {
+      const py0 = Math.max(0, py - 3), py1 = Math.min(ph - 1, py + 3);
+      for (let px = 0; px < pw; px++) {
+        const idx = py * pw + px;
+        const xm = Math.max(0, px - 3), xp = Math.min(pw - 1, px + 3);
+        const span0 = Math.max(
+          Math.abs(dClosed[py * pw + xm] - dClosed[py * pw + xp]),
+          Math.abs(dClosed[py0 * pw + px] - dClosed[py1 * pw + px])
+        );
+        if (span0 < 0.03) { dSnapped[idx] = dClosed[idx]; continue; }
+        const r0 = rgb[idx * 4], g0 = rgb[idx * 4 + 1], b0 = rgb[idx * 4 + 2];
+        let wSum = 0, dSum = 0;
+        for (let ny = py0; ny <= py1; ny++) {
+          const nRow = ny * pw, dy2 = (ny - py) * (ny - py);
+          for (let nx = xm; nx <= xp; nx++) {
+            const nIdx = nRow + nx;
+            const dr = rgb[nIdx * 4] - r0, dg = rgb[nIdx * 4 + 1] - g0, db = rgb[nIdx * 4 + 2] - b0;
+            const w = Math.exp(-(dr * dr + dg * dg + db * db) * 0.0014 - (dy2 + (nx - px) * (nx - px)) * 0.09);
+            wSum += w; dSum += dClosed[nIdx] * w;
+          }
+        }
+        dSnapped[idx] = wSum > 1e-6 ? (dSum / wSum) : dClosed[idx];
+      }
+    }
+
+    const dFgPad = new Float32Array(N), dFg = new Float32Array(N);
+    boxMax1D2D(dSnapped, dFgPad, tmp, pw, ph, 1);
+    for (let fy = 0; fy < ph; fy++) {
+      const fy0 = Math.max(0, fy - 1), fy1 = Math.min(ph - 1, fy + 1);
+      for (let fx = 0; fx < pw; fx++) {
+        const fx0 = Math.max(0, fx - 1), fx1 = Math.min(pw - 1, fx + 1);
+        const fi = fy * pw + fx;
+        const cAvg = (
+          dFgPad[fi] * 4 +
+          dFgPad[fy * pw + fx0] * 2 + dFgPad[fy * pw + fx1] * 2 +
+          dFgPad[fy0 * pw + fx] * 2 + dFgPad[fy1 * pw + fx] * 2 +
+          dFgPad[fy0 * pw + fx0] + dFgPad[fy0 * pw + fx1] +
+          dFgPad[fy1 * pw + fx0] + dFgPad[fy1 * pw + fx1]
+        ) / 16.0;
+        dFg[fi] = Math.max(dSnapped[fi], dSnapped[fi] * 0.35 + cAvg * 0.65);
+      }
+    }
+
+    const rBg = Math.max(14, Math.round(Math.max(pw, ph) * 0.028));
+    const dBgRaw = new Float32Array(N), dBg = new Float32Array(N);
+    boxMin1D2D(dSnapped, dBgRaw, tmp, pw, ph, rBg);
+    boxBlur1D2D(dBgRaw, dBg, tmp, pw, ph, 7);
+
+    const onCliff = new Uint8Array(N);
+    for (let cy = 0; cy < ph; cy++) {
+      const y0 = Math.max(0, cy - 2), y1 = Math.min(ph - 1, cy + 2);
+      for (let cx = 0; cx < pw; cx++) {
+        const x0 = Math.max(0, cx - 2), x1 = Math.min(pw - 1, cx + 2);
+        const sp = Math.max(
+          Math.abs(dSnapped[cy * pw + x1] - dSnapped[cy * pw + x0]),
+          Math.abs(dSnapped[y1 * pw + cx] - dSnapped[y0 * pw + cx])
+        );
+        if (sp > 0.055) onCliff[cy * pw + cx] = 1;
+      }
+    }
+
+    const needsInpaint = new Uint8Array(N);
+    for (let m = 0; m < N; m++) if (dFg[m] - dBgRaw[m] > 0.060 || onCliff[m]) needsInpaint[m] = 1;
+
+    const bgRgba = new Uint8ClampedArray(rgb);
+    const dirs = [[-1,0,1.45],[1,0,1.45],[0,-1,0.95],[0,1,0.95],[-1,-1,0.85],[1,-1,0.85],[-1,1,0.85],[1,1,0.85]];
+    const maxStep = rBg + 24;
+    for (let ry = 0; ry < ph; ry++) {
+      const rRow = ry * pw;
+      for (let rx = 0; rx < pw; rx++) {
+        const ri = rRow + rx;
+        if (needsInpaint[ri]) {
+          const refD = Math.max(dFg[ri], dSnapped[ri]);
+          let rAcc = 0, gAcc = 0, bAcc = 0, wAcc = 0;
+          for (let di = 0; di < 8; di++) {
+            const dx = dirs[di][0], dy = dirs[di][1], dirW = dirs[di][2];
+            for (let st = 2; st <= maxStep; st += 1) {
+              const tx = rx + dx * st, ty = ry + dy * st;
+              if (tx < 0 || tx >= pw || ty < 0 || ty >= ph) break;
+              const ti = ty * pw + tx;
+              if (!onCliff[ti] && dSnapped[ti] < refD - 0.060) {
+                const tx2 = Math.max(0, Math.min(pw - 1, tx + dx));
+                const ty2 = Math.max(0, Math.min(ph - 1, ty + dy));
+                const ti2 = (!onCliff[ty2 * pw + tx2] && dSnapped[ty2 * pw + tx2] < refD - 0.060) ? (ty2 * pw + tx2) : ti;
+                const wRay = dirW / (st * st * 0.22 + 1.0);
+                rAcc += rgb[ti2 * 4] * wRay; gAcc += rgb[ti2 * 4 + 1] * wRay; bAcc += rgb[ti2 * 4 + 2] * wRay;
+                wAcc += wRay;
+                break;
+              }
+            }
+          }
+          if (wAcc > 0) {
+            bgRgba[ri * 4] = Math.round(rAcc / wAcc);
+            bgRgba[ri * 4 + 1] = Math.round(gAcc / wAcc);
+            bgRgba[ri * 4 + 2] = Math.round(bAcc / wAcc);
+            bgRgba[ri * 4 + 3] = 255;
+          }
+        }
+      }
+    }
+
+    const bgSmooth = new Uint8ClampedArray(bgRgba);
+    for (let by3 = 2; by3 < ph - 2; by3++) {
+      const br3 = by3 * pw;
+      for (let bx3 = 2; bx3 < pw - 2; bx3++) {
+        const bi = br3 + bx3;
+        if (!needsInpaint[bi]) continue;
+        let sr = 0, sg = 0, sb = 0, sc = 0;
+        for (let ky = -2; ky <= 2; ky++) {
+          const krr = (by3 + ky) * pw;
+          for (let kx = -2; kx <= 2; kx++) {
+            const qi = (krr + bx3 + kx) * 4;
+            sr += bgRgba[qi]; sg += bgRgba[qi + 1]; sb += bgRgba[qi + 2]; sc++;
+          }
+        }
+        bgSmooth[bi * 4] = Math.round(sr / sc);
+        bgSmooth[bi * 4 + 1] = Math.round(sg / sc);
+        bgSmooth[bi * 4 + 2] = Math.round(sb / sc);
+      }
+    }
+
+    const bgColorCvs = document.createElement('canvas'); bgColorCvs.width = pw; bgColorCvs.height = ph;
+    bgColorCvs.getContext('2d').putImageData(new ImageData(bgSmooth, pw, ph), 0, 0);
+
+    const ldiBytes = new Uint8ClampedArray(N * 4);
+    let cliffCount = 0;
+    for (let gy = 0; gy < ph; gy++) {
+      const gy0 = Math.max(0, gy - 2), gy1 = Math.min(ph - 1, gy + 2);
+      for (let gx = 0; gx < pw; gx++) {
+        const gi = gy * pw + gx;
+        const gx0 = Math.max(0, gx - 2), gx1 = Math.min(pw - 1, gx + 2);
+        const dHere = dFg[gi];
+        let maxNear = dHere, minNear = dHere;
+        for (let cy2 = gy0; cy2 <= gy1; cy2++) {
+          const cRow = cy2 * pw;
+          for (let cx2 = gx0; cx2 <= gx1; cx2++) {
+            const dv = dFg[cRow + cx2];
+            if (dv > maxNear) maxNear = dv;
+            if (dv < minNear) minNear = dv;
+          }
+        }
+        const span = maxNear - minNear;
+        const dropFromCrest = maxNear - dHere;
+        let isWall = 0.0;
+        if (span > 0.085 && dropFromCrest > 0.038) {
+          isWall = Math.min(1.0, (dropFromCrest - 0.038) / Math.max(0.03, span * 0.45));
+        }
+        if (span > 0.22) cliffCount++;
+        ldiBytes[gi * 4] = Math.round(Math.max(0, Math.min(1, dHere)) * 255);
+        ldiBytes[gi * 4 + 1] = Math.round(Math.max(0, Math.min(1, dBg[gi])) * 255);
+        ldiBytes[gi * 4 + 2] = Math.round(isWall * 255);
+        ldiBytes[gi * 4 + 3] = 255;
+      }
+    }
+    const ldiCvs = document.createElement('canvas'); ldiCvs.width = pw; ldiCvs.height = ph;
+    ldiCvs.getContext('2d').putImageData(new ImageData(ldiBytes, pw, ph), 0, 0);
+
+    return {
+      bgTex: makeLinearCanvasTex(bgColorCvs),
+      mapTex: makeLinearCanvasTex(ldiCvs),
+      highContrast: (cliffCount / N) > 0.015
+    };
   }
 
   function renderCameraToFBO(fbo, cam, timeSec, aspect) {
@@ -964,39 +1263,82 @@
 
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LESS);
-      if (dm.bg) {
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      } else {
-        gl.disable(gl.BLEND);
-      }
-
       gl.useProgram(progDepth);
       gl.bindVertexArray(vaoDepth);
       gl.uniformMatrix4fv(gl.getUniformLocation(progDepth, 'uProj'), false, proj);
       gl.uniformMatrix4fv(gl.getUniformLocation(progDepth, 'uView'), false, view);
 
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, dm.color.tex);
-      gl.uniform1i(gl.getUniformLocation(progDepth, 'uTex'), 0);
-
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, dm.depth.tex);
-      gl.uniform1i(gl.getUniformLocation(progDepth, 'uDepthTex'), 1);
+      const rawZNear = dm.cfg.z_near ?? 1.85;
+      const rawZFar = dm.cfg.z_far ?? 5.80;
+      const effZNear = (dm.ldi && dm.ldi.highContrast && dm.cfg.lock_z_range !== true) ? Math.max(rawZNear, 2.15) : rawZNear;
+      const effZFar = (dm.ldi && dm.ldi.highContrast && dm.cfg.lock_z_range !== true) ? Math.min(rawZFar, effZNear * 2.15) : rawZFar;
 
       gl.uniform2f(gl.getUniformLocation(progDepth, 'uTexelSize'), 1.0 / dm.color.w, 1.0 / dm.color.h);
-      gl.uniform1f(gl.getUniformLocation(progDepth, 'uZNear'), dm.cfg.z_near ?? 1.55);
-      gl.uniform1f(gl.getUniformLocation(progDepth, 'uZFar'), dm.cfg.z_far ?? 7.80);
-      gl.uniform1f(gl.getUniformLocation(progDepth, 'uDepthGamma'), dm.cfg.depth_gamma ?? 0.85);
+      gl.uniform1f(gl.getUniformLocation(progDepth, 'uZNear'), effZNear);
+      gl.uniform1f(gl.getUniformLocation(progDepth, 'uZFar'), effZFar);
+      gl.uniform1f(gl.getUniformLocation(progDepth, 'uDepthGamma'), dm.cfg.depth_gamma ?? 0.88);
       gl.uniform1f(gl.getUniformLocation(progDepth, 'uBaseFov'), scriptCfg.base_fov ?? 42);
       gl.uniform1f(gl.getUniformLocation(progDepth, 'uImgAspect'), dm.color.w / dm.color.h);
-      gl.uniform1f(gl.getUniformLocation(progDepth, 'uOverscan'), dm.cfg.overscan ?? 1.18);
+      gl.uniform1f(gl.getUniformLocation(progDepth, 'uOverscan'), dm.cfg.overscan ?? 1.16);
       gl.uniform1f(gl.getUniformLocation(progDepth, 'uFocusZ'), cam.focusZ);
       gl.uniform1f(gl.getUniformLocation(progDepth, 'uAperture'), cam.aperture * (dm.cfg.dof_scale ?? 0.9));
       gl.uniform1f(gl.getUniformLocation(progDepth, 'uMaxBlur'), dm.cfg.max_blur ?? 8.5);
-      gl.uniform1f(gl.getUniformLocation(progDepth, 'uUseAlpha'), dm.bg ? 1.0 : 0.0);
 
-      gl.drawElements(gl.TRIANGLES, dIndices.length, gl.UNSIGNED_INT, 0);
+      if (dm.ldi) {
+        // Mode 1 Auto Two-Layer LDI Render (0 Nano Banana credits, 0 rubber-sheet stretching!)
+        gl.uniform1f(gl.getUniformLocation(progDepth, 'uLdiMode'), 1.0);
+        gl.uniform1f(gl.getUniformLocation(progDepth, 'uUseAlpha'), 0.0);
+
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, dm.depth.tex);
+        gl.uniform1i(gl.getUniformLocation(progDepth, 'uDepthTex'), 1);
+
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, dm.ldi.mapTex);
+        gl.uniform1i(gl.getUniformLocation(progDepth, 'uLdiTex'), 2);
+
+        // Pass 1: Ray-inpainted background underlay
+        gl.disable(gl.BLEND);
+        gl.depthMask(true);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, dm.ldi.bgTex);
+        gl.uniform1i(gl.getUniformLocation(progDepth, 'uTex'), 0);
+        gl.uniform1f(gl.getUniformLocation(progDepth, 'uPass'), 0.0);
+        gl.drawElements(gl.TRIANGLES, dIndices.length, gl.UNSIGNED_INT, 0);
+
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+
+        // Pass 2: RGB-snapped foreground relief with smooth cliff feathering
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, dm.color.tex);
+        gl.uniform1i(gl.getUniformLocation(progDepth, 'uTex'), 0);
+        gl.uniform1f(gl.getUniformLocation(progDepth, 'uPass'), 1.0);
+        gl.drawElements(gl.TRIANGLES, dIndices.length, gl.UNSIGNED_INT, 0);
+      } else {
+        // Mode 3 Hybrid RGBA (with bg_image) or explicit single_sheet: true
+        if (dm.bg) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        } else {
+          gl.disable(gl.BLEND);
+        }
+        gl.uniform1f(gl.getUniformLocation(progDepth, 'uLdiMode'), 0.0);
+        gl.uniform1f(gl.getUniformLocation(progDepth, 'uPass'), 1.0);
+        gl.uniform1f(gl.getUniformLocation(progDepth, 'uUseAlpha'), dm.bg ? 1.0 : 0.0);
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, dm.color.tex);
+        gl.uniform1i(gl.getUniformLocation(progDepth, 'uTex'), 0);
+
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, dm.depth.tex);
+        gl.uniform1i(gl.getUniformLocation(progDepth, 'uDepthTex'), 1);
+
+        gl.drawElements(gl.TRIANGLES, dIndices.length, gl.UNSIGNED_INT, 0);
+      }
+      gl.disable(gl.BLEND);
       gl.disable(gl.DEPTH_TEST);
       return;
     }
@@ -1132,7 +1474,10 @@
       const color = await loadTexture('/planes/' + scriptCfg.depth_mesh.image);
       const depth = await loadTexture('/planes/' + scriptCfg.depth_mesh.depth);
       const bg = scriptCfg.depth_mesh.bg_image ? await loadTexture('/planes/' + scriptCfg.depth_mesh.bg_image) : null;
-      loadedDepthMesh = { cfg: scriptCfg.depth_mesh, color, depth, bg };
+      const ldi = (!bg && scriptCfg.depth_mesh.single_sheet !== true)
+        ? buildAutoTwoLayerLDI(color.img, depth.img, color.w, color.h)
+        : null;
+      loadedDepthMesh = { cfg: scriptCfg.depth_mesh, color, depth, bg, ldi };
     } else if (Array.isArray(scriptCfg.planes)) {
       const sorted = [...scriptCfg.planes].sort((a, b) => b.z - a.z);
       for (const p of sorted) {
